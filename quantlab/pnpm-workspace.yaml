@@ -1,0 +1,15 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "services/*"
+  - "plugins/*"
+
+# DEF-004: Override postcss transitive dependency to ≥ 8.5.18 to resolve
+# GHSA-6g55-p6wh-862q and GHSA-r28c-9q8g-f849 (arbitrary file read / path
+# traversal via source map loading in postcss ≤ 8.5.17, transitive via next).
+overrides:
+  postcss: "^8.5.18"
+
+allowBuilds:
+  esbuild: true
+  unrs-resolver: true

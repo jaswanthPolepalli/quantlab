@@ -1,0 +1,61 @@
+# ─── Composite Action: setup-python-env ──────────────────────────────────────
+# Installs Python, creates a venv in quantlab/packages/kernel/.venv, and
+# editable-installs every package in quantlab/packages/ plus the API service.
+# Re-use this in any job that needs the full Python environment.
+
+name: "Setup Python Environment"
+description: "Install Python + all QuantLab packages (editable) into a shared venv"
+
+inputs:
+  python-version:
+    description: "Python version to use"
+    required: false
+    default: "3.13"
+  extra-pip-packages:
+    description: "Space-separated list of extra pip packages to install"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Create shared venv
+      shell: bash
+      working-directory: quantlab/packages/kernel
+      run: |
+        python -m venv .venv
+        .venv/bin/pip install --upgrade pip
+
+    - name: Install base dependencies
+      shell: bash
+      working-directory: quantlab/packages/kernel
+      run: |
+        .venv/bin/pip install \
+          fastapi "uvicorn[standard]" pydantic pydantic-settings httpx \
+          python-multipart duckdb polars pandas \
+          pytest pytest-asyncio pytest-cov \
+          ruff black mypy \
+          pip-audit cyclonedx-bom pip-licenses
+
+    - name: Install all internal packages (editable)
+      shell: bash
+      working-directory: quantlab/packages/kernel
+      run: |
+        .venv/bin/pip install -e "." --no-build-isolation
+        for pkg in ../*/; do
+          [ "$pkg" = "./" ] && continue
+          [ -f "$pkg/pyproject.toml" ] && \
+            .venv/bin/pip install -e "$pkg" --no-build-isolation || true
+        done
+        .venv/bin/pip install -e "../../services/api" --no-build-isolation
+
+    - name: Install extra packages
+      shell: bash
+      if: ${{ inputs.extra-pip-packages != '' }}
+      working-directory: quantlab/packages/kernel
+      run: .venv/bin/pip install ${{ inputs.extra-pip-packages }}

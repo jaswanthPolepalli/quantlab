@@ -1,0 +1,100 @@
+# ─── QuantLab Pull Request Checks ────────────────────────────────────────────
+# Fast checks that run on every PR — optimised for speed.
+# Full CI runs on merge to main/develop.
+
+name: PR Checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+  PYTHON_VERSION: "3.13"
+  PNPM_VERSION: "11.24.0"
+
+jobs:
+  changed-files:
+    name: "Detect Changes"
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            frontend:
+              - 'quantlab/apps/**'
+              - 'quantlab/packages/**'
+              - 'quantlab/package.json'
+              - 'quantlab/pnpm-workspace.yaml'
+            backend:
+              - 'quantlab/services/api/**'
+
+  lint-format-frontend:
+    name: "Frontend: Lint & Format"
+    runs-on: ubuntu-latest
+    needs: changed-files
+    if: needs.changed-files.outputs.frontend == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: quantlab
+      - run: pnpm --filter @quantlab/web lint
+        working-directory: quantlab
+      - run: pnpm --filter @quantlab/web type-check
+        working-directory: quantlab
+
+  lint-format-backend:
+    name: "Backend: Lint & Format"
+    runs-on: ubuntu-latest
+    needs: changed-files
+    if: needs.changed-files.outputs.backend == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install ruff black mypy
+      - run: ruff check src tests
+        working-directory: quantlab/services/api
+      - run: black --check src tests
+        working-directory: quantlab/services/api
+
+  pr-ready:
+    name: "PR Ready"
+    runs-on: ubuntu-latest
+    needs:
+      - lint-format-frontend
+      - lint-format-backend
+    if: always()
+    steps:
+      - name: Evaluate
+        run: |
+          FRONTEND="${{ needs.lint-format-frontend.result }}"
+          BACKEND="${{ needs.lint-format-backend.result }}"
+          if [[ "$FRONTEND" == "failure" || "$BACKEND" == "failure" ]]; then
+            echo "❌ PR checks failed"
+            exit 1
+          fi
+          echo "✅ PR checks passed (skipped jobs are ok)"
+
+  # ── Note ──────────────────────────────────────────────────────────────────────
+  # Dependency review (CVE + license policy) runs automatically via
+  # dependency-review.yml.  Secret scanning runs via security.yml.
+  # Both must also be green before a PR can merge.

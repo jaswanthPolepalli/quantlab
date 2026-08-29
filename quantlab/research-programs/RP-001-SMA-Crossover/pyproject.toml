@@ -1,0 +1,96 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "quantlab-rp001-sma-crossover"
+version = "1.0.0"
+description = "RP-001 – SMA Crossover Research Program"
+readme = "README.md"
+requires-python = ">=3.13"
+license = { text = "Proprietary" }
+authors = [{ name = "QuantLab Team" }]
+
+dependencies = [
+  "pandas>=2.0.0",
+  "quantlab-kernel>=0.1.0",
+  "quantlab-data-loader>=0.1.0",
+  "quantlab-features>=0.1.0",
+  "quantlab-experiment-engine>=1.0.0",
+  "quantlab-evidence-store>=1.0.0",
+  "quantlab-validation-engine>=1.0.0",
+  "quantlab-research-workspace>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-cov>=6.0.0",
+  "ruff>=0.9.0",
+  "black>=24.12.0",
+]
+
+# ─── Tool: Ruff ───────────────────────────────────────────────────────────────
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "UP", "B", "C4", "SIM", "RUF"]
+ignore = ["E501", "N818", "RUF002", "RUF003", "ANN401", "ANN001", "ANN201"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+  "quantlab_data_loader",
+  "quantlab_features",
+  "quantlab_experiments",
+  "quantlab_evidence",
+  "quantlab_validation",
+  "quantlab_research",
+  "kernel",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+# ─── Tool: Black ──────────────────────────────────────────────────────────────
+[tool.black]
+target-version = ["py313"]
+line-length = 100
+
+# ─── Tool: Pytest ─────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+  "--import-mode=importlib",
+  "--strict-markers",
+  "--tb=short",
+  "-v",
+  "--cov=run_research",
+  "--cov-report=term-missing",
+  "--cov-fail-under=95",
+]
+markers = [
+  "unit: Unit tests (no external dependencies)",
+  "integration: Integration tests",
+  "e2e: End-to-end workflow tests",
+]
+
+[tool.coverage.run]
+source = ["."]
+include = ["run_research.py"]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+exclude_lines = [
+  "pragma: no cover",
+  "def __repr__",
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+  "if __name__ == .__main__.:",
+]

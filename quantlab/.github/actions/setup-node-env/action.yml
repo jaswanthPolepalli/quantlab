@@ -1,0 +1,36 @@
+# ─── Composite Action: setup-node-env ────────────────────────────────────────
+# Installs pnpm + Node.js and runs `pnpm install --frozen-lockfile`.
+# Re-use this in any job that needs the full frontend environment.
+
+name: "Setup Node Environment"
+description: "Install pnpm + Node.js and install all frontend dependencies"
+
+inputs:
+  node-version:
+    description: "Node.js version to use"
+    required: false
+    default: "20"
+  pnpm-version:
+    description: "pnpm version to use"
+    required: false
+    default: "11.24.0"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: ${{ inputs.pnpm-version }}
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: pnpm
+        cache-dependency-path: quantlab/pnpm-lock.yaml
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: quantlab
+      run: pnpm install --frozen-lockfile

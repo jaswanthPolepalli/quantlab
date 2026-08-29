@@ -1,0 +1,52 @@
+# ─── QuantLab CodeQL Configuration (RB-003) ──────────────────────────────────
+# Custom CodeQL query configuration for Python and TypeScript/JavaScript.
+# Referenced by security.yml codeql-python and codeql-typescript jobs.
+#
+# Query suites:
+#   security-and-quality  – OWASP top-10 + code quality packs
+#   security-extended     – deeper taint-flow / injection analysis
+#
+# Paths excluded from analysis (generated, vendored, or non-code assets).
+
+name: "QuantLab CodeQL Config"
+
+# ── Query suites ──────────────────────────────────────────────────────────────
+queries:
+  - uses: security-and-quality
+  - uses: security-extended
+
+# ── Path filters ──────────────────────────────────────────────────────────────
+paths-ignore:
+  # Node build output
+  - "**/.next/**"
+  - "**/dist/**"
+  - "**/build/**"
+  - "**/out/**"
+
+  # Python virtual environments and caches
+  - "**/.venv/**"
+  - "**/.audit-venv/**"
+  - "**/.lic-venv/**"
+  - "**/__pycache__/**"
+  - "**/*.pyc"
+
+  # Dependency directories
+  - "**/node_modules/**"
+
+  # Coverage and test artefacts
+  - "**/htmlcov/**"
+  - "**/coverage/**"
+  - "**/.coverage"
+
+  # Research data / notebooks / reports (not executable code)
+  - "**/research-programs/**/datasets/**"
+  - "**/research-programs/**/results/**"
+  - "**/research-programs/**/reports/**"
+  - "**/reports/**"
+
+  # Documentation
+  - "**/*.md"
+  - "**/docs/**"
+
+  # CI scripts (bash – not analysed by Python/TS CodeQL)
+  - "quantlab/scripts/**"

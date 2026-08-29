@@ -1,0 +1,540 @@
+# ─── QuantLab CI Pipeline ─────────────────────────────────────────────────────
+# Milestone: M012 RC1
+# Trigger: push/PR to main or develop
+# Jobs: lint → type-check → test (parallel lanes) → build → CI Gate
+
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+  PYTHON_VERSION: "3.13"
+  PNPM_VERSION: "11.24.0"
+
+jobs:
+  # ── Lint – Frontend ───────────────────────────────────────────────────────────
+  lint-frontend:
+    name: "Lint / Frontend"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: ESLint – Studio
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/studio lint
+
+      - name: ESLint – Web
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/web lint
+
+      - name: Prettier check
+        working-directory: quantlab
+        run: pnpm format:check
+
+  # ── Lint – Backend ────────────────────────────────────────────────────────────
+  lint-backend:
+    name: "Lint / Backend"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: quantlab/services/api/pyproject.toml
+
+      - name: Install lint tools
+        run: pip install ruff black mypy
+
+      - name: Ruff
+        working-directory: quantlab/services/api
+        run: ruff check src tests
+
+      - name: Black
+        working-directory: quantlab/services/api
+        run: black --check src tests
+
+  # ── Type Check – Frontend ─────────────────────────────────────────────────────
+  type-check-frontend:
+    name: "Type Check / Frontend"
+    runs-on: ubuntu-latest
+    needs: lint-frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript – Studio
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/studio type-check
+
+      - name: TypeScript – Web
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/web type-check
+
+  # ── Type Check – Backend ──────────────────────────────────────────────────────
+  type-check-backend:
+    name: "Type Check / Backend"
+    runs-on: ubuntu-latest
+    needs: lint-backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: quantlab/services/api/pyproject.toml
+
+      - name: Install dependencies
+        working-directory: quantlab/services/api
+        run: pip install fastapi "uvicorn[standard]" pydantic pydantic-settings httpx mypy pytest pytest-asyncio pytest-cov
+
+      - name: MyPy
+        working-directory: quantlab/services/api
+        run: mypy src
+
+  # ── Test – Studio (Vitest) ────────────────────────────────────────────────────
+  test-studio:
+    name: "Test / Studio"
+    runs-on: ubuntu-latest
+    needs: type-check-frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: Vitest with coverage
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/studio test:ci
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-coverage
+          path: quantlab/apps/studio/coverage/
+          retention-days: 7
+
+  # ── Test – Frontend Web (Vitest) ──────────────────────────────────────────────
+  test-web:
+    name: "Test / Web"
+    runs-on: ubuntu-latest
+    needs: type-check-frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: Vitest with coverage
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/web test:ci
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-coverage
+          path: quantlab/apps/web/coverage/
+          retention-days: 7
+
+  # ── Test – FastAPI Backend ────────────────────────────────────────────────────
+  test-backend:
+    name: "Test / Backend API"
+    runs-on: ubuntu-latest
+    needs: type-check-backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: quantlab/services/api/pyproject.toml
+
+      - name: Install runtime dependencies
+        working-directory: quantlab/services/api
+        run: pip install fastapi "uvicorn[standard]" pydantic pydantic-settings httpx pytest pytest-asyncio pytest-cov
+
+      - name: Install package (editable)
+        working-directory: quantlab/services/api
+        run: pip install -e . --no-build-isolation
+
+      - name: Pytest with coverage
+        working-directory: quantlab/services/api
+        run: |
+          pytest \
+            --cov=src \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
+            --cov-report=html:htmlcov \
+            --cov-fail-under=85 \
+            -v
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-coverage
+          path: quantlab/services/api/htmlcov/
+          retention-days: 7
+
+  # ── Security Headers Verification (RB-002) ───────────────────────────────────
+  security-headers-gate:
+    name: "Security / Headers Gate (RB-002)"
+    runs-on: ubuntu-latest
+    needs: test-backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: quantlab/services/api/pyproject.toml
+
+      - name: Install runtime dependencies
+        working-directory: quantlab/services/api
+        run: pip install fastapi "uvicorn[standard]" pydantic pydantic-settings httpx pytest pytest-asyncio pytest-cov
+
+      - name: Install package (editable)
+        working-directory: quantlab/services/api
+        run: pip install -e . --no-build-isolation
+
+      - name: Security headers integration gate
+        working-directory: quantlab/services/api
+        run: |
+          pytest tests/integration/test_security.py \
+            -v \
+            --tb=short \
+            -m "integration" \
+            --no-header \
+            -q
+        env:
+          QUANTLAB_ENVIRONMENT: production
+          QUANTLAB_SECURITY_ENABLED: "true"
+          QUANTLAB_SECURITY_HEADERS_ENABLED: "true"
+          QUANTLAB_HSTS_ENABLED: "true"
+          QUANTLAB_ALLOWED_ORIGINS: "http://localhost:3000"
+          QUANTLAB_TRUSTED_HOSTS: "localhost,testserver"
+
+      - name: Unit tests – security package
+        working-directory: quantlab/services/api
+        run: |
+          pytest tests/unit/security/ \
+            -v \
+            --tb=short \
+            -m "unit" \
+            --no-header \
+            -q
+
+  # ── Test – Python Pipeline Packages (M005) ────────────────────────────────────
+  test-pipeline:
+    name: "Test / Python Packages"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Create shared venv and install all packages
+        working-directory: quantlab/packages/kernel
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -e "."
+          .venv/bin/pip install pandas pytest pytest-cov
+          .venv/bin/pip install -e "../data-loader"
+          .venv/bin/pip install -e "../features"
+          .venv/bin/pip install -e "../reporting"
+          .venv/bin/pip install -e "../dataset-qualification"
+
+      - name: Test – kernel (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/kernel/tests/ \
+            --import-mode=importlib \
+            --cov=kernel \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+      - name: Test – data-loader (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/data-loader/tests/ \
+            --import-mode=importlib \
+            --cov=quantlab_data_loader \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+      - name: Test – features (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/features/tests/ \
+            --import-mode=importlib \
+            --cov=quantlab_features \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+      - name: Test – reporting (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/reporting/tests/ \
+            --import-mode=importlib \
+            --cov=quantlab_reporting \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+      - name: Test – dataset-qualification (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/dataset-qualification/tests/ \
+            --import-mode=importlib \
+            --cov=quantlab_dataset_qualification \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+      - name: E2E demo
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/python run_demo.py \
+            --log-level INFO \
+            --output /tmp/demo_report.md
+
+      - name: Verify demo report
+        run: test -f /tmp/demo_report.md && echo "✅ Demo report generated"
+
+  # ── Test – Research Pipeline Packages (M007–M011) ─────────────────────────────
+  test-research-packages:
+    name: "Test / Research Packages"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Create shared venv
+        working-directory: quantlab/packages/kernel
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -e "."
+          .venv/bin/pip install pandas pytest pytest-cov
+          .venv/bin/pip install -e "../experiment-engine"
+          .venv/bin/pip install -e "../evidence-store"
+          .venv/bin/pip install -e "../knowledge-engine"
+          .venv/bin/pip install -e "../validation-engine"
+          .venv/bin/pip install -e "../research-workspace"
+
+      - name: Test – experiment-engine (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/experiment-engine/tests/ \
+            --import-mode=importlib \
+            --cov=quantlab_experiments \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+      - name: Test – evidence-store (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/evidence-store/tests/ \
+            --import-mode=importlib \
+            --cov=quantlab_evidence \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+      - name: Test – knowledge-engine (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/knowledge-engine/tests/ \
+            --import-mode=importlib \
+            --cov=quantlab_knowledge \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+      - name: Test – validation-engine (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/validation-engine/tests/ \
+            --import-mode=importlib \
+            --cov=quantlab_validation \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+      - name: Test – research-workspace (≥95%)
+        working-directory: quantlab
+        run: |
+          packages/kernel/.venv/bin/pytest packages/research-workspace/tests/ \
+            --import-mode=importlib \
+            --cov=quantlab_research \
+            --cov-fail-under=95 \
+            --tb=short -v
+
+  # ── Build – Studio ────────────────────────────────────────────────────────────
+  build-studio:
+    name: "Build / Studio"
+    runs-on: ubuntu-latest
+    needs: test-studio
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Studio
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/studio build
+        env:
+          NODE_ENV: production
+
+  # ── Build – Web ────────────────────────────────────────────────────────────────
+  build-web:
+    name: "Build / Web"
+    runs-on: ubuntu-latest
+    needs: test-web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Web
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/web build
+        env:
+          NODE_ENV: production
+
+  # ── CI Gate ───────────────────────────────────────────────────────────────────
+  ci-gate:
+    name: "CI Gate"
+    runs-on: ubuntu-latest
+    needs:
+      - build-studio
+      - build-web
+      - test-backend
+      - security-headers-gate
+      - test-pipeline
+      - test-research-packages
+    if: always()
+    steps:
+      - name: Evaluate all jobs
+        run: |
+          STUDIO="${{ needs.build-studio.result }}"
+          WEB="${{ needs.build-web.result }}"
+          BACKEND="${{ needs.test-backend.result }}"
+          SECURITY="${{ needs.security-headers-gate.result }}"
+          PIPELINE="${{ needs.test-pipeline.result }}"
+          RESEARCH="${{ needs.test-research-packages.result }}"
+
+          echo "Studio build:           $STUDIO"
+          echo "Web build:              $WEB"
+          echo "Backend tests:          $BACKEND"
+          echo "Security headers gate:  $SECURITY"
+          echo "Pipeline tests:         $PIPELINE"
+          echo "Research pkg tests:     $RESEARCH"
+
+          if [[ "$STUDIO" == "success" && \
+                "$WEB" == "success" && \
+                "$BACKEND" == "success" && \
+                "$SECURITY" == "success" && \
+                "$PIPELINE" == "success" && \
+                "$RESEARCH" == "success" ]]; then
+            echo "✅ All CI checks passed — RB-003 security gate cleared"
+          else
+            echo "❌ One or more CI checks failed"
+            exit 1
+          fi
+
+  # ── Note ──────────────────────────────────────────────────────────────────────
+  # Security scanning (CodeQL, secret scan, SBOM, dependency audit) runs in
+  # security.yml on every push/PR.  Dependency review (license + CVE policy)
+  # runs in dependency-review.yml on every PR.  Release gates run in
+  # release-validation.yml on every version tag.

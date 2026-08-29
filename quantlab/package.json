@@ -1,0 +1,29 @@
+{
+  "name": "quantlab",
+  "version": "0.9.0-rc2",
+  "private": true,
+  "type": "module",
+  "description": "QuantLab – Quantitative Research & Algorithmic Trading Platform",
+  "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @quantlab/web dev",
+    "build": "pnpm --filter @quantlab/web build",
+    "start": "pnpm --filter @quantlab/web start",
+    "lint": "pnpm --recursive lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,css}\" --ignore-path .prettierignore",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md,css}\" --ignore-path .prettierignore",
+    "type-check": "pnpm --recursive type-check",
+    "test": "pnpm --recursive test",
+    "test:ci": "pnpm --recursive test:ci",
+    "clean": "pnpm --recursive clean && rm -rf node_modules",
+    "prepare": "node scripts/prepare.js"
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,157 @@
+{
+  "report_id": "a530e532-4f4f-4990-8f78-3f46747c8eac",
+  "dataset_id": "rp001-sample-ohlcv-v1.0",
+  "qualified_at": "2026-08-27T19:23:15.382021+00:00",
+  "overall_status": "WARNING",
+  "suitability_score": 95.0,
+  "warnings": [
+    "Dataset is monotonic (increasing close price). Monotonic trend detected. Add sideways market and bearish regime data."
+  ],
+  "failures": [],
+  "recommendations": [
+    "Dataset is monotonic. Include bearish regime.",
+    "Add sideways market data."
+  ],
+  "dataset_statistics": {
+    "row_count": 100,
+    "column_count": 6,
+    "missing_value_count": 0,
+    "missing_value_pct": 0.0,
+    "duplicate_row_count": 0,
+    "date_range_start": "2024-01-02T00:00:00",
+    "date_range_end": "2024-05-22T00:00:00",
+    "date_gap_count": 0,
+    "constant_column_count": 0,
+    "low_variance_column_count": 0,
+    "price_drift_pct": 65.1515,
+    "is_monotonic_increasing": true,
+    "is_monotonic_decreasing": false,
+    "outlier_count": 0,
+    "feature_column_count": 5
+  },
+  "check_results": [
+    {
+      "check_name": "row_count",
+      "status": "PASS",
+      "message": "Row count adequate: 100 rows.",
+      "detail": {
+        "row_count": 100
+      }
+    },
+    {
+      "check_name": "missing_values",
+      "status": "PASS",
+      "message": "Missing values within acceptable range: 0.00%.",
+      "detail": {
+        "missing_pct": 0.0,
+        "per_column": {
+          "timestamp": 0,
+          "open": 0,
+          "high": 0,
+          "low": 0,
+          "close": 0,
+          "volume": 0
+        }
+      }
+    },
+    {
+      "check_name": "duplicate_rows",
+      "status": "PASS",
+      "message": "No significant duplicate rows: 0.",
+      "detail": {
+        "duplicate_count": 0,
+        "duplicate_pct": 0.0
+      }
+    },
+    {
+      "check_name": "date_gaps",
+      "status": "PASS",
+      "message": "Date continuity acceptable: 0 gap(s) > 7 days.",
+      "detail": {
+        "gap_count": 0,
+        "largest_gap_days": 0.0
+      }
+    },
+    {
+      "check_name": "constant_columns",
+      "status": "PASS",
+      "message": "No constant columns detected.",
+      "detail": {
+        "constant_columns": []
+      }
+    },
+    {
+      "check_name": "low_variance",
+      "status": "PASS",
+      "message": "All numeric columns have sufficient variance.",
+      "detail": {
+        "low_variance_columns": [],
+        "cv_threshold": 0.01
+      }
+    },
+    {
+      "check_name": "price_drift",
+      "status": "PASS",
+      "message": "Price drift within acceptable range: 65.15%.",
+      "detail": {
+        "drift_pct": 65.1515,
+        "first": 151.8,
+        "last": 250.7
+      }
+    },
+    {
+      "check_name": "monotonic_behaviour",
+      "status": "WARNING",
+      "message": "Dataset is monotonic (increasing close price). Monotonic trend detected. Add sideways market and bearish regime data.",
+      "detail": {
+        "is_monotonic_increasing": true,
+        "is_monotonic_decreasing": false
+      }
+    },
+    {
+      "check_name": "outliers",
+      "status": "PASS",
+      "message": "Outlier count within acceptable range: 0.",
+      "detail": {
+        "outlier_count": 0,
+        "outlier_pct": 0.0,
+        "iqr_bounds": [
+          26.925,
+          375.175
+        ]
+      }
+    },
+    {
+      "check_name": "feature_availability",
+      "status": "PASS",
+      "message": "All 5 required feature(s) present.",
+      "detail": {
+        "present_features": [
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume"
+        ],
+        "missing_features": []
+      }
+    },
+    {
+      "check_name": "target_leakage",
+      "status": "PASS",
+      "message": "No target leakage indicators detected in column names.",
+      "detail": {
+        "suspect_columns": []
+      }
+    },
+    {
+      "check_name": "lookahead_risk",
+      "status": "PASS",
+      "message": "Timestamps are monotonically increasing with no future values.",
+      "detail": {
+        "out_of_order_count": 0,
+        "future_timestamp_count": 0
+      }
+    }
+  ]
+}

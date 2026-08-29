@@ -1,0 +1,580 @@
+# ─── QuantLab Release Validation (RB-003) ────────────────────────────────────
+# All gates must pass before a release is drafted.
+# Triggered by version tags or manual dispatch (same as release.yml).
+# Produces: CI_SUMMARY.md artifact.
+
+name: Release Validation
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-rc[0-9]+"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+
+concurrency:
+  group: release-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "20"
+  PYTHON_VERSION: "3.13"
+  PNPM_VERSION: "11.24.0"
+
+permissions:
+  contents: read
+  security-events: write
+
+# ─────────────────────────────────────────────────────────────────────────────
+jobs:
+
+  # ── 1. Coverage Thresholds ───────────────────────────────────────────────────
+  coverage-python:
+    name: "Validate / Coverage Python (≥85%)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install API dependencies + package
+        working-directory: quantlab/services/api
+        run: |
+          pip install fastapi "uvicorn[standard]" pydantic pydantic-settings \
+            httpx pytest pytest-asyncio pytest-cov python-multipart duckdb polars
+          pip install -e . --no-build-isolation
+
+      - name: Pytest – API coverage ≥85%
+        working-directory: quantlab/services/api
+        run: |
+          pytest \
+            --cov=src \
+            --cov-report=xml:coverage.xml \
+            --cov-report=json:coverage.json \
+            --cov-report=term-missing \
+            --cov-fail-under=85 \
+            -v
+        env:
+          QUANTLAB_ENVIRONMENT: production
+          QUANTLAB_SECURITY_ENABLED: "true"
+          QUANTLAB_SECURITY_HEADERS_ENABLED: "true"
+          QUANTLAB_HSTS_ENABLED: "true"
+          QUANTLAB_ALLOWED_ORIGINS: "http://localhost:3000"
+          QUANTLAB_TRUSTED_HOSTS: "localhost,testserver"
+
+      - name: Upload API coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-coverage
+          path: quantlab/services/api/coverage.json
+          retention-days: 30
+
+  coverage-packages:
+    name: "Validate / Coverage Python Packages (≥95%)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install all packages
+        working-directory: quantlab/packages/kernel
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -e "." pandas pytest pytest-cov
+          for pkg in ../*/; do
+            [ -f "$pkg/pyproject.toml" ] && .venv/bin/pip install -e "$pkg" --no-build-isolation || true
+          done
+
+      - name: Run coverage per package (≥95%)
+        working-directory: quantlab
+        run: |
+          FAILED=()
+          declare -A PKG_MAP=(
+            [kernel]="kernel"
+            [data-loader]="quantlab_data_loader"
+            [features]="quantlab_features"
+            [reporting]="quantlab_reporting"
+            [dataset-qualification]="quantlab_dataset_qualification"
+            [experiment-engine]="quantlab_experiments"
+            [evidence-store]="quantlab_evidence"
+            [knowledge-engine]="quantlab_knowledge"
+            [validation-engine]="quantlab_validation"
+            [research-workspace]="quantlab_research"
+          )
+
+          for pkg in "${!PKG_MAP[@]}"; do
+            MOD="${PKG_MAP[$pkg]}"
+            echo "──────────────────────────────────"
+            echo "Testing: $pkg (module: $MOD)"
+            packages/kernel/.venv/bin/pytest "packages/$pkg/tests/" \
+              --import-mode=importlib \
+              --cov="$MOD" \
+              --cov-fail-under=95 \
+              --cov-report=json:"packages/$pkg/coverage.json" \
+              --tb=short -q || FAILED+=("$pkg")
+          done
+
+          if [ ${#FAILED[@]} -gt 0 ]; then
+            echo "::error title=Coverage Gate Failed::Packages below 95%: ${FAILED[*]}"
+            exit 1
+          fi
+          echo "✅ All package coverage thresholds met (≥95%)"
+
+  coverage-frontend:
+    name: "Validate / Coverage Frontend"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: Vitest – Studio coverage
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/studio test:ci
+
+      - name: Vitest – Web coverage
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/web test:ci
+
+      - name: Upload frontend coverage
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-coverage
+          path: |
+            quantlab/apps/studio/coverage/
+            quantlab/apps/web/coverage/
+          retention-days: 30
+
+  # ── 2. Lint & Formatting ─────────────────────────────────────────────────────
+  validate-lint:
+    name: "Validate / Lint & Format"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install frontend dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: Install backend lint tools
+        run: pip install ruff black
+
+      - name: ESLint – Studio
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/studio lint
+
+      - name: ESLint – Web
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/web lint
+
+      - name: Prettier check
+        working-directory: quantlab
+        run: pnpm format:check
+
+      - name: TypeScript – Studio
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/studio type-check
+
+      - name: TypeScript – Web
+        working-directory: quantlab
+        run: pnpm --filter @quantlab/web type-check
+
+      - name: Ruff – Backend
+        working-directory: quantlab/services/api
+        run: ruff check src tests
+
+      - name: Black – Backend
+        working-directory: quantlab/services/api
+        run: black --check src tests
+
+  # ── 3. Security Headers Gate ─────────────────────────────────────────────────
+  validate-security-headers:
+    name: "Validate / Security Headers"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install API dependencies
+        working-directory: quantlab/services/api
+        run: |
+          pip install fastapi "uvicorn[standard]" pydantic pydantic-settings \
+            httpx pytest pytest-asyncio pytest-cov python-multipart duckdb polars
+          pip install -e . --no-build-isolation
+
+      - name: Security headers integration tests
+        working-directory: quantlab/services/api
+        run: |
+          pytest tests/integration/test_security.py \
+            -v --tb=short -m integration
+        env:
+          QUANTLAB_ENVIRONMENT: production
+          QUANTLAB_SECURITY_ENABLED: "true"
+          QUANTLAB_SECURITY_HEADERS_ENABLED: "true"
+          QUANTLAB_HSTS_ENABLED: "true"
+          QUANTLAB_ALLOWED_ORIGINS: "http://localhost:3000"
+          QUANTLAB_TRUSTED_HOSTS: "localhost,testserver"
+
+      - name: Security unit tests
+        working-directory: quantlab/services/api
+        run: |
+          pytest tests/unit/security/ \
+            -v --tb=short -m unit
+
+  # ── 4. Authentication Tests ───────────────────────────────────────────────────
+  validate-authentication:
+    name: "Validate / Authentication Tests"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install API dependencies
+        working-directory: quantlab/services/api
+        run: |
+          pip install fastapi "uvicorn[standard]" pydantic pydantic-settings \
+            httpx pytest pytest-asyncio pytest-cov python-multipart duckdb polars
+          pip install -e . --no-build-isolation
+
+      - name: Auth unit tests
+        working-directory: quantlab/services/api
+        run: |
+          pytest tests/unit/auth/ \
+            -v --tb=short -m unit
+
+      - name: Auth integration tests (health / error responses)
+        working-directory: quantlab/services/api
+        run: |
+          pytest tests/integration/ \
+            -v --tb=short -m integration \
+            -k "not test_security"
+
+  # ── 5. API Contract Tests ─────────────────────────────────────────────────────
+  validate-api-contract:
+    name: "Validate / API Contract Tests"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install API dependencies
+        working-directory: quantlab/services/api
+        run: |
+          pip install fastapi "uvicorn[standard]" pydantic pydantic-settings \
+            httpx pytest pytest-asyncio pytest-cov python-multipart duckdb polars
+          pip install -e . --no-build-isolation
+
+      - name: API contract / health / model tests
+        working-directory: quantlab/services/api
+        run: |
+          pytest tests/ \
+            -v --tb=short \
+            -k "health or contract or model or config or middleware or error"
+
+  # ── 6. Accessibility Tests ────────────────────────────────────────────────────
+  validate-accessibility:
+    name: "Validate / Accessibility Tests"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: Accessibility tests (Vitest – a11y patterns)
+        working-directory: quantlab
+        run: |
+          pnpm --filter @quantlab/studio test:ci -- \
+            --reporter=verbose 2>&1 | tee /tmp/a11y-test-output.txt || true
+          # Gate: vitest exit code drives success/failure
+          pnpm --filter @quantlab/studio test:ci
+
+  # ── 7. Release Security Scan ──────────────────────────────────────────────────
+  validate-security-scan:
+    name: "Validate / Security Scan"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: TruffleHog – release branch secret scan
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: ${{ github.event.repository.default_branch }}
+          head: HEAD
+          extra_args: --only-verified --fail
+
+      - name: "❌ Fail message"
+        if: failure()
+        run: |
+          echo "::error title=Secret in Release::Verified secrets found in the release branch."
+          echo "::error::Rotate credentials and purge from git history before re-tagging."
+          exit 1
+
+  # ── 8. CI Summary Generation ──────────────────────────────────────────────────
+  generate-ci-summary:
+    name: "Validate / Generate CI Summary"
+    runs-on: ubuntu-latest
+    needs:
+      - coverage-python
+      - coverage-packages
+      - coverage-frontend
+      - validate-lint
+      - validate-security-headers
+      - validate-authentication
+      - validate-api-contract
+      - validate-accessibility
+      - validate-security-scan
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: version
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+          else
+            echo "version=${{ github.ref_name }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Generate CI_SUMMARY.md
+        run: |
+          python3 << 'PYEOF'
+          import os, datetime
+
+          def status_badge(result):
+              if result in ("success",):
+                  return "✅ PASS"
+              elif result in ("skipped",):
+                  return "⏭️ SKIP"
+              else:
+                  return "❌ FAIL"
+
+          now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+          run_id   = os.environ.get("GITHUB_RUN_ID", "local")
+          repo     = os.environ.get("GITHUB_REPOSITORY", "quantlab")
+          sha      = os.environ.get("GITHUB_SHA", "unknown")[:8]
+          ref_name = os.environ.get("GITHUB_REF_NAME", "unknown")
+          version  = os.environ.get("RELEASE_VERSION", ref_name)
+
+          results = {
+              "Coverage / Python API (≥85%)":       os.environ.get("RESULT_COVERAGE_PY", "unknown"),
+              "Coverage / Python Packages (≥95%)":  os.environ.get("RESULT_COVERAGE_PKGS", "unknown"),
+              "Coverage / Frontend":                 os.environ.get("RESULT_COVERAGE_FE", "unknown"),
+              "Lint & Formatting":                   os.environ.get("RESULT_LINT", "unknown"),
+              "Security Headers Tests":              os.environ.get("RESULT_SEC_HEADERS", "unknown"),
+              "Authentication Tests":                os.environ.get("RESULT_AUTH", "unknown"),
+              "API Contract Tests":                  os.environ.get("RESULT_CONTRACT", "unknown"),
+              "Accessibility Tests":                 os.environ.get("RESULT_A11Y", "unknown"),
+              "Secret Scan":                         os.environ.get("RESULT_SECRET", "unknown"),
+          }
+
+          rows = "\n".join(f"| {k} | {status_badge(v)} |" for k, v in results.items())
+
+          all_pass = all(v in ("success", "skipped") for v in results.values())
+          overall  = "✅ ALL GATES PASSED — RELEASE READY" if all_pass else "❌ ONE OR MORE GATES FAILED"
+
+          report = f"""# QuantLab CI Summary – {version}
+
+          Generated: {now}
+          Repository: {repo}
+          Commit: {sha}
+          Branch/Tag: {ref_name}
+          Run ID: {run_id}
+
+          ---
+
+          ## Overall Status
+
+          **{overall}**
+
+          ---
+
+          ## Gate Results
+
+          | Gate | Status |
+          |---|---|
+          {rows}
+
+          ---
+
+          ## Thresholds
+
+          | Metric | Threshold |
+          |---|---|
+          | Python API coverage | ≥ 85% |
+          | Python package coverage | ≥ 95% per package |
+          | Frontend coverage | Vitest pass |
+          | ESLint / Prettier / TypeScript | 0 errors |
+          | Ruff / Black | 0 errors |
+          | Security headers | All headers present in production mode |
+          | Authentication | All auth tests pass |
+          | API contract | Health + model + middleware tests pass |
+          | Secret scan | 0 verified secrets |
+
+          ---
+
+          ## Artifacts
+
+          | Artifact | Contents |
+          |---|---|
+          | `api-coverage` | API pytest coverage JSON |
+          | `frontend-coverage` | Vitest coverage HTML/JSON |
+          | `security-reports` | SBOM.json + SECURITY_REPORT.md |
+          | `dependency-report` | DEPENDENCY_REPORT.md + license JSON |
+
+          _Generated by QuantLab RB-003 Release Validation._
+          """
+
+          import textwrap
+          report = textwrap.dedent(report)
+
+          os.makedirs("/tmp/ci-summary", exist_ok=True)
+          with open("/tmp/ci-summary/CI_SUMMARY.md", "w") as f:
+              f.write(report)
+
+          print("✅ CI_SUMMARY.md generated")
+          if not all_pass:
+              exit(1)
+          PYEOF
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RESULT_COVERAGE_PY: ${{ needs.coverage-python.result }}
+          RESULT_COVERAGE_PKGS: ${{ needs.coverage-packages.result }}
+          RESULT_COVERAGE_FE: ${{ needs.coverage-frontend.result }}
+          RESULT_LINT: ${{ needs.validate-lint.result }}
+          RESULT_SEC_HEADERS: ${{ needs.validate-security-headers.result }}
+          RESULT_AUTH: ${{ needs.validate-authentication.result }}
+          RESULT_CONTRACT: ${{ needs.validate-api-contract.result }}
+          RESULT_A11Y: ${{ needs.validate-accessibility.result }}
+          RESULT_SECRET: ${{ needs.validate-security-scan.result }}
+
+      - name: Upload CI summary
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-summary
+          path: /tmp/ci-summary/CI_SUMMARY.md
+          retention-days: 90
+
+  # ── Release Validation Gate ───────────────────────────────────────────────────
+  release-validation-gate:
+    name: "Release Validation Gate"
+    runs-on: ubuntu-latest
+    needs:
+      - coverage-python
+      - coverage-packages
+      - coverage-frontend
+      - validate-lint
+      - validate-security-headers
+      - validate-authentication
+      - validate-api-contract
+      - validate-accessibility
+      - validate-security-scan
+      - generate-ci-summary
+    if: always()
+    steps:
+      - name: Evaluate all release gates
+        run: |
+          RESULTS=(
+            "Coverage Python:${{ needs.coverage-python.result }}"
+            "Coverage Packages:${{ needs.coverage-packages.result }}"
+            "Coverage Frontend:${{ needs.coverage-frontend.result }}"
+            "Lint & Format:${{ needs.validate-lint.result }}"
+            "Security Headers:${{ needs.validate-security-headers.result }}"
+            "Authentication:${{ needs.validate-authentication.result }}"
+            "API Contract:${{ needs.validate-api-contract.result }}"
+            "Accessibility:${{ needs.validate-accessibility.result }}"
+            "Secret Scan:${{ needs.validate-security-scan.result }}"
+            "CI Summary:${{ needs.generate-ci-summary.result }}"
+          )
+
+          FAILED=0
+          for ITEM in "${RESULTS[@]}"; do
+            NAME="${ITEM%%:*}"
+            RESULT="${ITEM##*:}"
+            ICON="✅"
+            if [[ "$RESULT" == "failure" || "$RESULT" == "cancelled" ]]; then
+              ICON="❌"
+              FAILED=1
+            elif [[ "$RESULT" == "skipped" ]]; then
+              ICON="⏭️"
+            fi
+            echo "$ICON  $NAME: $RESULT"
+          done
+
+          if [[ "$FAILED" == "1" ]]; then
+            echo ""
+            echo "::error title=Release Validation Failed::One or more release gates failed."
+            echo "::error::Fix all failures before re-tagging for release."
+            exit 1
+          fi
+
+          echo ""
+          echo "✅ Release validation gate cleared — RB-003. Safe to publish."

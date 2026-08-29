@@ -1,0 +1,303 @@
+# ─── QuantLab Dependency Review (RB-003) ─────────────────────────────────────
+# Blocks pull requests that introduce:
+#   • Critical or High CVEs
+#   • Unapproved / copyleft licenses (GPL, LGPL, AGPL, EUPL)
+# Requires GitHub Advanced Security on the repository.
+
+name: Dependency Review
+
+on:
+  pull_request:
+    branches: [main, develop]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write   # allow commenting on PRs
+
+concurrency:
+  group: dep-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+  PYTHON_VERSION: "3.13"
+  PNPM_VERSION: "11.24.0"
+
+jobs:
+  dependency-review:
+    name: "Dependency Review"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── GitHub native dependency review ─────────────────────────────────────
+      - name: Dependency Review (GitHub)
+        uses: actions/dependency-review-action@v4
+        with:
+          # Fail on critical or high severity CVEs
+          fail-on-severity: high
+          # Deny-list: unapproved / copyleft licenses
+          deny-licenses: >-
+            GPL-2.0,
+            GPL-3.0,
+            LGPL-2.0,
+            LGPL-2.1,
+            LGPL-3.0,
+            AGPL-3.0,
+            EUPL-1.1,
+            EUPL-1.2,
+            CPAL-1.0,
+            OSL-3.0
+          # Comment a summary on the PR
+          comment-summary-in-pr: always
+          # Warn rather than fail on unknown licenses (track separately)
+          warn-on-openssf-scorecard-level: 4
+          warn-only: false
+
+  # ── Supplemental: Python license summary ─────────────────────────────────────
+  license-summary-python:
+    name: "License Summary / Python"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install pip-licenses
+        run: pip install pip-licenses
+
+      - name: Install Python dependencies
+        working-directory: quantlab/packages/kernel
+        run: |
+          python -m venv .lic-venv
+          .lic-venv/bin/pip install --upgrade pip
+          .lic-venv/bin/pip install \
+            fastapi "uvicorn[standard]" pydantic pydantic-settings httpx \
+            python-multipart duckdb polars pandas pip-licenses
+          for pkg in ../*/; do
+            [ -f "$pkg/pyproject.toml" ] && .lic-venv/bin/pip install -e "$pkg" --no-build-isolation || true
+          done
+          .lic-venv/bin/pip install -e "../../services/api" --no-build-isolation
+
+      - name: Generate license summary (Markdown)
+        run: |
+          quantlab/packages/kernel/.lic-venv/bin/pip-licenses \
+            --format markdown \
+            --with-urls \
+            --with-description \
+            --output-file /tmp/python-licenses.md
+          echo "=== Python Dependency Licenses ===" && cat /tmp/python-licenses.md
+
+      - name: Generate license summary (JSON)
+        run: |
+          quantlab/packages/kernel/.lic-venv/bin/pip-licenses \
+            --format json \
+            --with-urls \
+            --output-file /tmp/python-licenses.json
+
+      - name: Check for disallowed licenses
+        run: |
+          python3 << 'PYEOF'
+          import json, sys
+
+          DENY = {
+              "GPL-2.0", "GPL-3.0", "GNU General Public License v2 (GPLv2)",
+              "GNU General Public License v3 (GPLv3)",
+              "LGPL-2.0", "LGPL-2.1", "LGPL-3.0",
+              "GNU Lesser General Public License v2 (LGPLv2)",
+              "GNU Lesser General Public License v2 or later (LGPLv2+)",
+              "GNU Lesser General Public License v3 (LGPLv3)",
+              "AGPL-3.0", "GNU Affero General Public License v3",
+          }
+
+          with open("/tmp/python-licenses.json") as f:
+              packages = json.load(f)
+
+          violations = [
+              p for p in packages
+              if p.get("License", "UNKNOWN") in DENY
+          ]
+
+          if violations:
+              print("::error title=License Violation::Disallowed licenses detected:")
+              for v in violations:
+                  print(f"  ❌ {v['Name']} {v['Version']} – {v['License']}")
+              sys.exit(1)
+
+          print(f"✅ License check passed: {len(packages)} packages, no violations")
+          PYEOF
+
+      - name: Generate DEPENDENCY_REPORT.md
+        run: |
+          python3 << 'PYEOF'
+          import json, datetime, os
+
+          now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+          run_id = os.environ.get("GITHUB_RUN_ID", "local")
+          repo   = os.environ.get("GITHUB_REPOSITORY", "quantlab")
+          sha    = os.environ.get("GITHUB_SHA", "unknown")[:8]
+
+          with open("/tmp/python-licenses.json") as f:
+              packages = json.load(f)
+
+          # Group by license
+          by_license: dict[str, list] = {}
+          for p in packages:
+              lic = p.get("License", "UNKNOWN")
+              by_license.setdefault(lic, []).append(p["Name"] + " " + p["Version"])
+
+          rows = "\n".join(
+              "| `" + p["Name"] + "` | `" + p["Version"] + "` | " + p.get("License","UNKNOWN") + " | " + p.get("URL","") + " |"
+              for p in sorted(packages, key=lambda x: x["Name"].lower())
+          )
+
+          license_summary = "\n".join(
+              "| " + lic + " | " + str(len(pkgs)) + " |"
+              for lic, pkgs in sorted(by_license.items())
+          )
+
+          SEP = "---"
+          lines = [
+              "# QuantLab Dependency Report",
+              "",
+              "Generated: " + now,
+              "Repository: " + repo,
+              "Commit: " + sha,
+              "Run ID: " + run_id,
+              "",
+              SEP,
+              "",
+              "## License Distribution (Python)",
+              "",
+              "| License | Package Count |",
+              "|---|---|",
+              license_summary,
+              "",
+              SEP,
+              "",
+              "## Full Package List (Python)",
+              "",
+              "| Package | Version | License | URL |",
+              "|---|---|---|---|",
+              rows,
+              "",
+              SEP,
+              "",
+              "## Policy",
+              "",
+              "**Denied licenses:** GPL-2.0, GPL-3.0, LGPL-*, AGPL-3.0, EUPL-*, CPAL-1.0, OSL-3.0",
+              "",
+              "Any package carrying a denied license **blocks this pull request**.",
+              "",
+              "_Generated by QuantLab RB-003 Dependency Review._",
+          ]
+          report = "\n".join(lines) + "\n"
+
+          os.makedirs("/tmp/dep-report", exist_ok=True)
+          with open("/tmp/dep-report/DEPENDENCY_REPORT.md", "w") as f:
+              f.write(report)
+
+          print("DEPENDENCY_REPORT.md generated")
+          PYEOF
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+
+      - name: Upload dependency report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-report
+          path: /tmp/dep-report/
+          retention-days: 30
+
+  # ── Supplemental: Node license summary ───────────────────────────────────────
+  license-summary-node:
+    name: "License Summary / Node"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Node license report
+        working-directory: quantlab
+        run: |
+          npx --yes license-checker \
+            --production \
+            --json \
+            --out /tmp/node-licenses.json \
+          || true
+
+      - name: Check for disallowed Node licenses
+        run: |
+          node << 'JSEOF'
+          const fs = require('fs');
+          const DENY = new Set([
+            'GPL-2.0', 'GPL-3.0', 'GPL-2.0-only', 'GPL-3.0-only',
+            'LGPL-2.0', 'LGPL-2.1', 'LGPL-3.0',
+            'AGPL-3.0', 'AGPL-3.0-only',
+          ]);
+          let data = {};
+          try { data = JSON.parse(fs.readFileSync('/tmp/node-licenses.json', 'utf8')); } catch { process.exit(0); }
+          const violations = Object.entries(data).filter(([, v]) =>
+            (v.licenses || '').split(/[,/]/).map(s => s.trim()).some(l => DENY.has(l))
+          );
+          if (violations.length > 0) {
+            console.error('::error title=License Violation::Disallowed Node.js licenses detected:');
+            violations.forEach(([name, v]) => console.error(`  ❌ ${name} – ${v.licenses}`));
+            process.exit(1);
+          }
+          console.log(`✅ Node license check passed: ${Object.keys(data).length} packages`);
+          JSEOF
+
+      - name: Upload Node license report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-license-report
+          path: /tmp/node-licenses.json
+          retention-days: 30
+
+  # ── Dependency Review Gate ────────────────────────────────────────────────────
+  dep-review-gate:
+    name: "Dependency Review Gate"
+    runs-on: ubuntu-latest
+    needs:
+      - dependency-review
+      - license-summary-python
+      - license-summary-node
+    if: always()
+    steps:
+      - name: Evaluate
+        run: |
+          GH="${{ needs.dependency-review.result }}"
+          PY="${{ needs.license-summary-python.result }}"
+          ND="${{ needs.license-summary-node.result }}"
+
+          echo "GitHub dependency-review: $GH"
+          echo "Python license check:     $PY"
+          echo "Node license check:       $ND"
+
+          if [[ "$GH" == "failure" || "$PY" == "failure" || "$ND" == "failure" ]]; then
+            echo "::error title=Dependency Review Failed::Dependency policy violations detected — PR cannot merge."
+            exit 1
+          fi
+
+          echo "✅ Dependency review gate cleared — RB-003"

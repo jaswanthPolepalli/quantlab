@@ -1,0 +1,313 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "SF Pro Display", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Fira Code", monospace;
+
+  /* QuantLab Brand Colors */
+  --color-brand-50: oklch(0.97 0.02 250);
+  --color-brand-100: oklch(0.93 0.05 250);
+  --color-brand-200: oklch(0.86 0.10 250);
+  --color-brand-300: oklch(0.76 0.16 250);
+  --color-brand-400: oklch(0.64 0.20 250);
+  --color-brand-500: oklch(0.55 0.22 250);
+  --color-brand-600: oklch(0.46 0.22 250);
+  --color-brand-700: oklch(0.38 0.20 250);
+  --color-brand-800: oklch(0.30 0.16 250);
+  --color-brand-900: oklch(0.22 0.12 250);
+
+  /* Semantic tokens – dark (default) */
+  --color-surface-0: oklch(0.09 0.005 250);
+  --color-surface-1: oklch(0.11 0.006 250);
+  --color-surface-2: oklch(0.14 0.007 250);
+  --color-surface-3: oklch(0.17 0.008 250);
+  --color-border: oklch(0.22 0.006 250);
+  --color-border-subtle: oklch(0.18 0.005 250);
+  --color-text-primary: oklch(0.95 0.005 250);
+  --color-text-secondary: oklch(0.65 0.008 250);
+  --color-text-tertiary: oklch(0.45 0.006 250);
+  --color-text-disabled: oklch(0.32 0.004 250);
+
+  /* Status */
+  --color-success: oklch(0.65 0.18 150);
+  --color-warning: oklch(0.72 0.18 70);
+  --color-error: oklch(0.60 0.22 20);
+  --color-info: oklch(0.62 0.18 240);
+
+  /* Spacing scale */
+  --spacing-sidebar: 240px;
+  --spacing-topbar: 56px;
+
+  /* Border radius */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* Shadows */
+  --shadow-card: 0 1px 3px oklch(0 0 0 / 0.3), 0 1px 2px oklch(0 0 0 / 0.2);
+  --shadow-panel: 0 4px 16px oklch(0 0 0 / 0.4);
+  --shadow-command: 0 16px 48px oklch(0 0 0 / 0.6);
+}
+
+/* Light mode overrides */
+.light {
+  --color-surface-0: oklch(0.98 0.002 250);
+  --color-surface-1: oklch(0.96 0.003 250);
+  --color-surface-2: oklch(0.93 0.004 250);
+  --color-surface-3: oklch(0.90 0.005 250);
+  --color-border: oklch(0.84 0.006 250);
+  --color-border-subtle: oklch(0.88 0.004 250);
+  --color-text-primary: oklch(0.12 0.008 250);
+  --color-text-secondary: oklch(0.38 0.010 250);
+  --color-text-tertiary: oklch(0.55 0.008 250);
+  --color-text-disabled: oklch(0.70 0.006 250);
+  --shadow-card: 0 1px 3px oklch(0 0 0 / 0.08), 0 1px 2px oklch(0 0 0 / 0.06);
+  --shadow-panel: 0 4px 16px oklch(0 0 0 / 0.12);
+  --shadow-command: 0 16px 48px oklch(0 0 0 / 0.18);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+body {
+  background-color: var(--color-surface-0);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  min-height: 100dvh;
+  overflow-x: hidden;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-tertiary);
+}
+
+/* Selection */
+::selection {
+  background: oklch(0.55 0.22 250 / 0.3);
+  color: var(--color-text-primary);
+}
+
+/* Focus ring */
+:focus-visible {
+  outline: 2px solid var(--color-brand-400);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* Utility classes */
+.surface-0 { background-color: var(--color-surface-0); }
+.surface-1 { background-color: var(--color-surface-1); }
+.surface-2 { background-color: var(--color-surface-2); }
+.surface-3 { background-color: var(--color-surface-3); }
+.border-default { border-color: var(--color-border); }
+.text-primary { color: var(--color-text-primary); }
+.text-secondary { color: var(--color-text-secondary); }
+.text-tertiary { color: var(--color-text-tertiary); }
+
+/* Numeric tabular figures */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Glass morphism */
+.glass {
+  backdrop-filter: blur(12px) saturate(1.5);
+  -webkit-backdrop-filter: blur(12px) saturate(1.5);
+}
+
+/* ── Reduced Motion ──────────────────────────────────────────────────────────
+   CSS fallback for browsers / components that do not use Framer Motion.
+   framer-motion's useReducedMotion() handles JS animations; this covers
+   CSS transitions, Tailwind animations, and any third-party CSS.
+   WCAG 2.2 SC 2.3.3 Animation from Interactions (AAA) / 2.3.1 (AA) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── Screen-reader utility ───────────────────────────────────────────────────
+   Expose content only to assistive technology. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+.focus\:not-sr-only:focus {
+  position: static;
+  width: auto;
+  height: auto;
+  padding: revert;
+  margin: revert;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
+}
+
+/* ── Markdown Viewer Styles ───────────────────────────────────────────────── */
+.md-root {
+  color: var(--color-text-secondary);
+  line-height: 1.7;
+  font-size: 0.8125rem;
+}
+
+.md-h1 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin: 1.5rem 0 0.75rem;
+  padding-bottom: 0.375rem;
+  border-bottom: 1px solid var(--color-border-subtle);
+  letter-spacing: -0.02em;
+}
+
+.md-h2 {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin: 1.25rem 0 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.md-h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin: 1rem 0 0.4rem;
+}
+
+.md-h4 {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin: 0.75rem 0 0.35rem;
+}
+
+.md-p {
+  margin: 0.625rem 0;
+}
+
+.md-bold {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.md-code {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  background: var(--color-surface-3);
+  color: var(--color-brand-300);
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+}
+
+.md-hr {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  margin: 1.25rem 0;
+}
+
+.md-ul {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0;
+  space-y: 0.25rem;
+}
+
+.md-ul .md-li {
+  padding-left: 1.25rem;
+  position: relative;
+  margin-bottom: 0.25rem;
+}
+
+.md-ul .md-li::before {
+  content: "•";
+  position: absolute;
+  left: 0.25rem;
+  color: var(--color-brand-400);
+  font-size: 0.75rem;
+}
+
+.md-ol {
+  list-style: decimal;
+  padding-left: 1.5rem;
+  margin: 0.5rem 0;
+}
+
+.md-ol .md-oli {
+  margin-bottom: 0.25rem;
+}
+
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.md-th {
+  background: var(--color-surface-3);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.md-td {
+  padding: 0.5rem 0.75rem;
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.md-tr:last-child .md-td {
+  border-bottom: none;
+}
+
+.md-tr:nth-child(even) .md-td {
+  background: var(--color-surface-2);
+}

@@ -1,0 +1,35 @@
+# ─── Docker Compose Override – Local Development ──────────────────────────────
+# This file extends docker-compose.yml with developer-friendly settings.
+# It is NOT committed to CI – for local use only.
+#
+# Automatically picked up by: docker compose up
+
+name: quantlab
+
+services:
+  web:
+    # Mount source for hot-reload in development (requires dev stage in Dockerfile)
+    volumes:
+      - ../apps/web/src:/app/apps/web/src:ro
+    environment:
+      - NODE_ENV=development
+
+  api:
+    # Enable Uvicorn auto-reload in development
+    command:
+      - uvicorn
+      - quantlab_api.main:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --reload
+      - --log-level
+      - debug
+    environment:
+      - QUANTLAB_ENVIRONMENT=development
+      - QUANTLAB_DEBUG=true
+      - QUANTLAB_LOG_LEVEL=debug
+      - QUANTLAB_RELOAD=true
+    volumes:
+      - ../services/api/src:/app/src:ro

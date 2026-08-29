@@ -1,0 +1,147 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "quantlab-kernel"
+version = "0.1.0"
+description = "QuantLab Kernel – foundational configuration framework"
+readme = "README.md"
+requires-python = ">=3.13"
+license = { text = "Proprietary" }
+authors = [{ name = "QuantLab Team" }]
+
+dependencies = [
+  "pydantic>=2.10.0",
+  "pydantic-settings>=2.7.0",
+  "python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-cov>=6.0.0",
+  "ruff>=0.9.0",
+  "black>=24.12.0",
+  "mypy>=1.14.0",
+]
+
+# ─── Tool: Ruff ───────────────────────────────────────────────────────────────
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src"]
+exclude = [
+  ".git",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".venv",
+  "__pycache__",
+  "dist",
+]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes
+  "I",   # isort
+  "N",   # pep8-naming
+  "UP",  # pyupgrade
+  "B",   # flake8-bugbear
+  "C4",  # flake8-comprehensions
+  "SIM", # flake8-simplify
+  "TCH", # flake8-type-checking
+  "RUF", # ruff-specific rules
+]
+ignore = [
+  "E501",   # line too long (handled by formatter)
+  "RUF002", # docstring EN DASH - intentional style
+  "RUF003", # comment EN DASH - intentional style
+  "N818",   # exception naming convention - keep *Exception suffix per spec
+  "UP043",  # unnecessary default type arguments - Generator[None] preferred for clarity
+  "TC001",  # move application imports into TYPE_CHECKING - breaks runtime usage
+  "TC003",  # move stdlib imports into TYPE_CHECKING - explicit imports preferred
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["kernel"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "lf"
+
+# ─── Tool: Black ──────────────────────────────────────────────────────────────
+[tool.black]
+target-version = ["py313"]
+line-length = 100
+skip-string-normalization = false
+include = '\.pyi?$'
+exclude = '''
+/(
+    \.git
+  | \.mypy_cache
+  | \.ruff_cache
+  | \.venv
+  | dist
+  | __pycache__
+)/
+'''
+
+# ─── Tool: MyPy ───────────────────────────────────────────────────────────────
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_reexport = true
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = "src"
+
+# ─── Tool: Pytest ─────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+  "--strict-markers",
+  "--tb=short",
+  "-v",
+  "--cov=kernel",
+  "--cov-report=term-missing",
+  "--cov-fail-under=95",
+]
+markers = [
+  "unit: Unit tests (no external dependencies)",
+  "integration: Integration tests",
+]
+
+[tool.coverage.run]
+source = ["src"]
+omit = [
+  "tests/*",
+]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+skip_covered = false
+exclude_lines = [
+  "pragma: no cover",
+  "def __repr__",
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+  "if __name__ == .__main__.:",
+]
+omit = [
+  # Pre-existing modules not under test in this milestone
+  "src/kernel/logging/*",
+  "src/kernel/config/*",
+]
+
+# ─── Tool: Hatchling ──────────────────────────────────────────────────────────
+[tool.hatch.build.targets.wheel]
+packages = ["src/kernel"]

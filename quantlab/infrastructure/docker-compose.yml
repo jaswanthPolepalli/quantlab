@@ -1,0 +1,77 @@
+# ─── QuantLab – Docker Compose Development Environment ────────────────────────
+# Usage:
+#   docker compose up              → start all services
+#   docker compose up web          → start frontend only
+#   docker compose up api          → start backend only
+#   docker compose down            → stop all services
+#   docker compose down -v         → stop and remove volumes
+
+name: quantlab
+
+networks:
+  quantlab-net:
+    driver: bridge
+
+volumes:
+  duckdb-data:
+    driver: local
+
+services:
+  # ── Frontend ─────────────────────────────────────────────────────────────────
+  web:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.web
+      target: runner
+    container_name: quantlab-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - quantlab-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "quantlab.service=web"
+      - "quantlab.version=0.1.0"
+
+  # ── Backend API ───────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.api
+      target: runner
+    container_name: quantlab-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - QUANTLAB_ENVIRONMENT=development
+      - QUANTLAB_HOST=0.0.0.0
+      - QUANTLAB_PORT=8000
+      - QUANTLAB_LOG_LEVEL=info
+      - QUANTLAB_CORS_ORIGINS=http://localhost:3000
+    volumes:
+      - duckdb-data:/app/data
+    networks:
+      - quantlab-net
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ping')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    labels:
+      - "quantlab.service=api"
+      - "quantlab.version=0.1.0"

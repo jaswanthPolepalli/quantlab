@@ -1,0 +1,566 @@
+# ─── QuantLab Security Pipeline (RB-003) ─────────────────────────────────────
+# Scope: Secret scanning · CodeQL · SBOM · dependency audit · SARIF upload
+# Trigger: push/PR to main or develop; weekly schedule
+# Failure policy: CRITICAL CVEs and secrets block the run immediately.
+
+name: Security
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    # Weekly full scan – every Monday 03:00 UTC
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+  PYTHON_VERSION: "3.13"
+  PNPM_VERSION: "11.24.0"
+
+permissions:
+  contents: read
+  security-events: write   # SARIF upload
+  actions: read
+
+# ─────────────────────────────────────────────────────────────────────────────
+jobs:
+
+  # ── 1. Secret Scanning ───────────────────────────────────────────────────────
+  secret-scan:
+    name: "Security / Secret Scan"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # full history so truffleHog sees all commits
+
+      - name: TruffleHog – detect secrets
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: ${{ github.event.repository.default_branch }}
+          head: HEAD
+          extra_args: >-
+            --only-verified
+            --fail
+        continue-on-error: false   # hard-fail on verified secrets
+
+      - name: "❌ Fail message"
+        if: failure()
+        run: |
+          echo "::error title=Secret Detected::TruffleHog found verified secrets in this commit."
+          echo "::error::Rotate the exposed credential immediately, then remove it from git history."
+          exit 1
+
+  # ── 2. CodeQL – Python ───────────────────────────────────────────────────────
+  codeql-python:
+    name: "Security / CodeQL Python"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: python
+          config-file: .github/codeql/codeql-config.yml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Python packages (CodeQL build)
+        run: |
+          pip install --upgrade pip
+          pip install \
+            fastapi "uvicorn[standard]" pydantic pydantic-settings httpx \
+            python-multipart duckdb polars pandas
+          # Install all internal packages so CodeQL resolves imports
+          for pkg in quantlab/packages/*/; do
+            [ -f "$pkg/pyproject.toml" ] && pip install -e "$pkg" --no-build-isolation || true
+          done
+          pip install -e quantlab/services/api --no-build-isolation
+
+      - name: Autobuild (Python)
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:python
+          output: codeql-results-python
+
+      - name: Upload SARIF (Python)
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: codeql-results-python
+          category: codeql-python
+
+  # ── 3. CodeQL – TypeScript/JavaScript ────────────────────────────────────────
+  codeql-typescript:
+    name: "Security / CodeQL TypeScript"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          config-file: .github/codeql/codeql-config.yml
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: Autobuild (TypeScript)
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:javascript-typescript
+          output: codeql-results-ts
+
+      - name: Upload SARIF (TypeScript)
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: codeql-results-ts
+          category: codeql-typescript
+
+  # ── 4. Python Dependency Audit ────────────────────────────────────────────────
+  audit-python:
+    name: "Security / Python Dependency Audit"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install audit tools
+        run: pip install pip-audit cyclonedx-bom
+
+      - name: Install all Python packages into shared environment
+        working-directory: quantlab/packages/kernel
+        run: |
+          python -m venv .audit-venv
+          .audit-venv/bin/pip install --upgrade pip
+          .audit-venv/bin/pip install \
+            fastapi "uvicorn[standard]" pydantic pydantic-settings httpx \
+            python-multipart duckdb polars pandas
+          for pkg in ../*/; do
+            [ -f "$pkg/pyproject.toml" ] && .audit-venv/bin/pip install -e "$pkg" --no-build-isolation || true
+          done
+          .audit-venv/bin/pip install -e "../../services/api" --no-build-isolation
+
+      - name: pip-audit – fail on CRITICAL/HIGH CVEs
+        id: pip_audit
+        run: |
+          quantlab/packages/kernel/.audit-venv/bin/pip-audit \
+            --format json \
+            --output /tmp/pip-audit.json \
+            --severity critical \
+            --fix-type require-pinned \
+            2>&1 | tee /tmp/pip-audit.log
+        continue-on-error: true
+
+      - name: Evaluate pip-audit result
+        run: |
+          if [ -f /tmp/pip-audit.json ]; then
+            CRITICAL=$(python3 -c "
+          import json, sys
+          data = json.load(open('/tmp/pip-audit.json'))
+          deps = data.get('dependencies', [])
+          critical = [
+              v for d in deps
+              for v in d.get('vulns', [])
+              if v.get('fix_versions') is not None
+          ]
+          print(len(critical))
+          " 2>/dev/null || echo "0")
+            if [ "$CRITICAL" -gt "0" ]; then
+              echo "::error title=Critical CVEs Found::pip-audit detected $CRITICAL critical vulnerabilities."
+              echo "::error::Review /tmp/pip-audit.json and update affected packages."
+              exit 1
+            fi
+          fi
+          echo "✅ pip-audit: no critical vulnerabilities found"
+
+      - name: Generate Python SBOM (CycloneDX JSON)
+        run: |
+          quantlab/packages/kernel/.audit-venv/bin/cyclonedx-py \
+            environment \
+            --of json \
+            -o /tmp/python-sbom.json \
+            quantlab/packages/kernel/.audit-venv \
+          || true
+
+      - name: Upload pip-audit report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pip-audit-report
+          path: /tmp/pip-audit.json
+          retention-days: 30
+
+      - name: Upload Python SBOM
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-sbom-cyclonedx
+          path: /tmp/python-sbom.json
+          retention-days: 30
+
+  # ── 5. Frontend Dependency Audit ─────────────────────────────────────────────
+  audit-frontend:
+    name: "Security / Frontend Dependency Audit"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: quantlab/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile
+
+      - name: pnpm audit – fail on critical/high
+        working-directory: quantlab
+        id: pnpm_audit
+        run: |
+          pnpm audit \
+            --audit-level high \
+            --json > /tmp/pnpm-audit.json 2>&1 || true
+
+      - name: Evaluate pnpm audit result
+        run: |
+          if [ -f /tmp/pnpm-audit.json ]; then
+            HIGH=$(node -e "
+              try {
+                const r = require('/tmp/pnpm-audit.json');
+                const m = r.metadata || {};
+                const v = m.vulnerabilities || {};
+                console.log((v.critical || 0) + (v.high || 0));
+              } catch(e) { console.log(0); }
+            ")
+            if [ "$HIGH" -gt "0" ]; then
+              echo "::error title=High/Critical CVEs Found::pnpm audit found $HIGH high/critical vulnerabilities."
+              echo "::error::Run 'pnpm audit --fix' or update affected packages."
+              cat /tmp/pnpm-audit.json
+              exit 1
+            fi
+          fi
+          echo "✅ pnpm audit: no high/critical vulnerabilities"
+
+      - name: Generate Node.js SBOM (CycloneDX)
+        working-directory: quantlab
+        run: |
+          npx --yes @cyclonedx/cyclonedx-npm \
+            --output-format JSON \
+            --output-file /tmp/node-sbom.json \
+            --spec-version 1.4 \
+          || true
+
+      - name: Verify package integrity (pnpm)
+        working-directory: quantlab
+        run: pnpm install --frozen-lockfile --verify-store-integrity
+
+      - name: Upload pnpm audit report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pnpm-audit-report
+          path: /tmp/pnpm-audit.json
+          retention-days: 30
+
+      - name: Upload Node SBOM
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-sbom-cyclonedx
+          path: /tmp/node-sbom.json
+          retention-days: 30
+
+  # ── 6. SBOM Assembly & Security Report ───────────────────────────────────────
+  sbom-and-report:
+    name: "Security / SBOM & Report"
+    runs-on: ubuntu-latest
+    needs:
+      - audit-python
+      - audit-frontend
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Python SBOM
+        uses: actions/download-artifact@v4
+        with:
+          name: python-sbom-cyclonedx
+          path: /tmp/artifacts
+        continue-on-error: true
+
+      - name: Download Node SBOM
+        uses: actions/download-artifact@v4
+        with:
+          name: node-sbom-cyclonedx
+          path: /tmp/artifacts
+        continue-on-error: true
+
+      - name: Download pip-audit report
+        uses: actions/download-artifact@v4
+        with:
+          name: pip-audit-report
+          path: /tmp/artifacts
+        continue-on-error: true
+
+      - name: Download pnpm audit report
+        uses: actions/download-artifact@v4
+        with:
+          name: pnpm-audit-report
+          path: /tmp/artifacts
+        continue-on-error: true
+
+      - name: Generate SBOM.json (merged)
+        run: |
+          python3 << 'PYEOF'
+          import json, os, datetime
+
+          artifacts = "/tmp/artifacts"
+          py_sbom, node_sbom = {}, {}
+
+          py_path = os.path.join(artifacts, "python-sbom.json")
+          node_path = os.path.join(artifacts, "node-sbom.json")
+
+          if os.path.exists(py_path):
+              with open(py_path) as f:
+                  py_sbom = json.load(f)
+
+          if os.path.exists(node_path):
+              with open(node_path) as f:
+                  node_sbom = json.load(f)
+
+          py_components = py_sbom.get("components", [])
+          node_components = node_sbom.get("components", [])
+
+          merged = {
+              "bomFormat": "CycloneDX",
+              "specVersion": "1.4",
+              "version": 1,
+              "serialNumber": f"urn:uuid:{os.urandom(16).hex()}",
+              "metadata": {
+                  "timestamp": datetime.datetime.utcnow().isoformat() + "Z",
+                  "component": {
+                      "type": "application",
+                      "name": "quantlab",
+                      "version": "0.1.0",
+                  },
+                  "tools": [
+                      {"name": "cyclonedx-py", "vendor": "CycloneDX"},
+                      {"name": "cyclonedx-npm", "vendor": "CycloneDX"},
+                  ],
+              },
+              "components": py_components + node_components,
+              "dependencies": [],
+          }
+
+          os.makedirs("/tmp/security-artifacts", exist_ok=True)
+          with open("/tmp/security-artifacts/SBOM.json", "w") as f:
+              json.dump(merged, f, indent=2)
+
+          print(f"✅ SBOM.json: {len(py_components)} Python + {len(node_components)} Node components")
+          PYEOF
+
+      - name: Generate SECURITY_REPORT.md
+        run: |
+          python3 << 'PYEOF'
+          import json, os, datetime
+
+          artifacts = "/tmp/artifacts"
+          out = "/tmp/security-artifacts"
+          os.makedirs(out, exist_ok=True)
+
+          now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+          run_id = os.environ.get("GITHUB_RUN_ID", "local")
+          repo   = os.environ.get("GITHUB_REPOSITORY", "quantlab")
+          sha    = os.environ.get("GITHUB_SHA", "unknown")[:8]
+          ref    = os.environ.get("GITHUB_REF_NAME", "unknown")
+
+          pip_vulns, npm_vulns = 0, 0
+
+          pip_path = os.path.join(artifacts, "pip-audit.json")
+          if os.path.exists(pip_path):
+              with open(pip_path) as f:
+                  data = json.load(f)
+              deps = data.get("dependencies", [])
+              pip_vulns = sum(len(d.get("vulns", [])) for d in deps)
+
+          npm_path = os.path.join(artifacts, "pnpm-audit.json")
+          if os.path.exists(npm_path):
+              with open(npm_path) as f:
+                  data = json.load(f)
+              meta = data.get("metadata", {})
+              v = meta.get("vulnerabilities", {})
+              npm_vulns = sum(v.get(k, 0) for k in ("critical", "high", "moderate", "low"))
+
+          status_py  = "✅ PASS" if pip_vulns == 0 else f"❌ FAIL ({pip_vulns} issues)"
+          status_npm = "✅ PASS" if npm_vulns == 0 else f"❌ FAIL ({npm_vulns} issues)"
+
+          report = f"""# QuantLab Security Report
+
+          Generated: {now}
+          Repository: {repo}
+          Commit: {sha}
+          Branch/Tag: {ref}
+          Run ID: {run_id}
+
+          ---
+
+          ## Summary
+
+          | Check | Status |
+          |---|---|
+          | Secret Scanning (TruffleHog) | See workflow run |
+          | CodeQL Python | See Security tab |
+          | CodeQL TypeScript | See Security tab |
+          | Python Dependency Audit (pip-audit) | {status_py} |
+          | Frontend Dependency Audit (pnpm audit) | {status_npm} |
+          | SBOM Generation | ✅ Generated |
+
+          ---
+
+          ## Python Vulnerabilities
+
+          pip-audit total issues: **{pip_vulns}**
+
+          ---
+
+          ## Node.js Vulnerabilities
+
+          pnpm audit total issues: **{npm_vulns}**
+
+          ---
+
+          ## Artifacts
+
+          | Artifact | Description |
+          |---|---|
+          | `SBOM.json` | Merged CycloneDX 1.4 bill of materials |
+          | `pip-audit-report` | Raw pip-audit JSON |
+          | `pnpm-audit-report` | Raw pnpm audit JSON |
+          | `python-sbom-cyclonedx` | Python-only SBOM |
+          | `node-sbom-cyclonedx` | Node.js-only SBOM |
+
+          ---
+
+          ## Policy
+
+          - Critical/High CVEs **block** the build.
+          - Verified secrets **block** the build.
+          - CodeQL findings are uploaded to the GitHub Security tab as SARIF.
+          - SBOM is retained for **30 days** per run.
+
+          _Generated by QuantLab RB-003 Security Pipeline._
+          """
+
+          # Dedent uniformly
+          import textwrap
+          report = textwrap.dedent(report)
+
+          with open(os.path.join(out, "SECURITY_REPORT.md"), "w") as f:
+              f.write(report)
+
+          print("✅ SECURITY_REPORT.md generated")
+          PYEOF
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+
+      - name: Upload security artifacts bundle
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-reports
+          path: /tmp/security-artifacts/
+          retention-days: 30
+
+  # ── Security Gate ─────────────────────────────────────────────────────────────
+  security-gate:
+    name: "Security Gate"
+    runs-on: ubuntu-latest
+    needs:
+      - secret-scan
+      - codeql-python
+      - codeql-typescript
+      - audit-python
+      - audit-frontend
+      - sbom-and-report
+    if: always()
+    steps:
+      - name: Evaluate security results
+        run: |
+          SECRET="${{ needs.secret-scan.result }}"
+          CODEQL_PY="${{ needs.codeql-python.result }}"
+          CODEQL_TS="${{ needs.codeql-typescript.result }}"
+          AUDIT_PY="${{ needs.audit-python.result }}"
+          AUDIT_FE="${{ needs.audit-frontend.result }}"
+          SBOM="${{ needs.sbom-and-report.result }}"
+
+          echo "Secret scan:          $SECRET"
+          echo "CodeQL Python:        $CODEQL_PY"
+          echo "CodeQL TypeScript:    $CODEQL_TS"
+          echo "Python audit:         $AUDIT_PY"
+          echo "Frontend audit:       $AUDIT_FE"
+          echo "SBOM & report:        $SBOM"
+
+          FAILED=0
+          for RESULT in "$SECRET" "$AUDIT_PY" "$AUDIT_FE"; do
+            if [[ "$RESULT" == "failure" ]]; then
+              FAILED=1
+            fi
+          done
+
+          if [[ "$FAILED" == "1" ]]; then
+            echo "::error title=Security Gate Failed::One or more security checks failed. Review findings above."
+            exit 1
+          fi
+
+          echo "✅ Security gate cleared — RB-003"

@@ -1,0 +1,86 @@
+# RP-001 Experiment Configuration
+# ================================
+# This YAML file is the canonical configuration snapshot for
+# Research Program RP-001, version 1.0.0.
+#
+# All fields are pinned and version-controlled.  Any change to these
+# values requires a new configuration_version string and a new commit.
+
+program_id: "RP-001"
+program_title: "Simple Moving Average Crossover Research"
+configuration_version: "cfg-rp001-v1.0"
+schema_version: "1.0"
+
+# ─── Dataset ───────────────────────────────────────────────────────────────────
+dataset:
+  dataset_id: "ohlcv-sample-v1.0"
+  version: "v1.0"
+  source_path: "packages/data-loader/tests/fixtures/sample_ohlcv.csv"
+  # relative to quantlab/ workspace root; resolved at runtime
+  missing_value_strategy: "ignore"
+  required_columns:
+    - timestamp
+    - open
+    - high
+    - low
+    - close
+    - volume
+
+# ─── Features ──────────────────────────────────────────────────────────────────
+features:
+  - name: "sma_20"
+    type: "SimpleMovingAverage"
+    version: "1.0.0"
+    parameters:
+      window: 20
+      input_column: "close"
+  - name: "sma_50"
+    type: "SimpleMovingAverage"
+    version: "1.0.0"
+    parameters:
+      window: 50
+      input_column: "close"
+  - name: "crossover_signal"
+    type: "DerivedSignal"
+    version: "1.0.0"
+    description: >
+      +1 when sma_20 > sma_50, -1 when sma_20 < sma_50, 0 otherwise or when
+      either SMA is NaN.
+
+# ─── Experiment ────────────────────────────────────────────────────────────────
+experiment:
+  name: "RP-001-SMA-Crossover-v1"
+  description: >
+    Controlled SMA-20/SMA-50 crossover study on the QuantLab sample OHLCV
+    dataset.  Objective is to produce reproducible scientific evidence that
+    the crossover signal is computable and non-trivially distributed.
+  random_seed: 42
+  parameters:
+    fast_window: 20
+    slow_window: 50
+    input_column: "close"
+    dataset_id: "ohlcv-sample-v1.0"
+
+# ─── Validation ────────────────────────────────────────────────────────────────
+validation:
+  type: "CONFIDENCE"
+  requested_by: "quantlab-rp001-runner"
+  parameters:
+    confidence_score_placeholder: 0.5
+    min_crossover_events_for_pass: 3
+    warn_below_crossover_events: 10
+
+# ─── Report ────────────────────────────────────────────────────────────────────
+report:
+  output_path: "research-programs/RP-001-SMA-Crossover/reports/RP-001-report.md"
+  tags:
+    - "sma"
+    - "crossover"
+    - "rp-001"
+    - "v1.0"
+
+# ─── Quality ───────────────────────────────────────────────────────────────────
+quality:
+  coverage_target_pct: 95
+  lint_tool: "ruff"
+  format_tool: "ruff format"

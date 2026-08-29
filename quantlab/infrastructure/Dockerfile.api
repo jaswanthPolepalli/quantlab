@@ -1,0 +1,61 @@
+# ─── QuantLab API – Dockerfile ────────────────────────────────────────────────
+# Multi-stage build for the FastAPI backend service.
+# Stage 1: builder → install Python packages
+# Stage 2: runner  → minimal production image
+
+ARG PYTHON_VERSION=3.13
+
+# ── Stage 1: Builder ──────────────────────────────────────────────────────────
+FROM python:${PYTHON_VERSION}-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy project files
+COPY services/api/pyproject.toml ./
+COPY services/api/src/ ./src/
+
+# Install the package and all runtime dependencies into /install
+RUN pip install --upgrade pip && \
+    pip install --prefix=/install .
+
+# ── Stage 2: Production runner ────────────────────────────────────────────────
+FROM python:${PYTHON_VERSION}-slim AS runner
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src \
+    QUANTLAB_ENVIRONMENT=production
+
+WORKDIR /app
+
+# Create non-root user
+RUN addgroup --system --gid 1001 quantlab && \
+    adduser --system --uid 1001 --gid 1001 quantlab
+
+# Copy installed packages from builder
+COPY --from=builder /install /usr/local
+COPY --from=builder /build/src ./src
+
+USER quantlab
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ping')" || exit 1
+
+CMD ["uvicorn", "quantlab_api.main:app", \
+     "--host", "0.0.0.0", \
+     "--port", "8000", \
+     "--workers", "2", \
+     "--log-level", "info"]
